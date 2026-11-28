@@ -32,6 +32,7 @@ WANT_BUILD_PROP="${14:-false}"
 WANT_FRAMEWORK_RRO="${15:-false}"
 WANT_PIT="${16:-false}"
 WANT_WALLPAPER_RES="${17:-false}"
+WANT_FRAMEWORK_JARS="${18:-false}"
 
 chmod +x tools/android-tools/* tools/erofs-utils/* 2>/dev/null || true
 
@@ -57,7 +58,12 @@ TARGETS=""
 [ "$WANT_BUILD_PROP" = "true" ] && TARGETS="$TARGETS build.prop"
 TARGETS="${TARGETS# }"
 
-if [ -z "$TARGETS" ] && [ "$WANT_SUPER_CONFIG" != "true" ] && [ "$WANT_FRAMEWORK_RRO" != "true" ] && [ "$WANT_PIT" != "true" ] && [ "$WANT_WALLPAPER_RES" != "true" ]; then
+if [ -z "$TARGETS" ] && \
+   [ "$WANT_SUPER_CONFIG" != "true" ] && \
+   [ "$WANT_FRAMEWORK_RRO" != "true" ] && \
+   [ "$WANT_FRAMEWORK_JARS" != "true" ] && \
+   [ "$WANT_PIT" != "true" ] && \
+   [ "$WANT_WALLPAPER_RES" != "true" ]; then
   echo "❌ No targets selected!"
   exit 1
 fi
@@ -204,7 +210,9 @@ else
   echo ""; echo "[6/8] Product extraction skipped"
 fi
 
-if [ -z "$TARGETS" ] && [ "$WANT_WALLPAPER_RES" != "true" ]; then
+if [ -z "$TARGETS" ] && \
+   [ "$WANT_WALLPAPER_RES" != "true" ] && \
+   [ "$WANT_FRAMEWORK_JARS" != "true" ]; then
   echo ""; echo "[7/8] No system targets - skipping"
 else
   [ -z "$SYSTEM_IMG" ] || [ ! -f "$SYSTEM_IMG" ] && { echo "❌ system.img not found"; exit 1; }
@@ -221,7 +229,7 @@ else
     echo "  ✅ Extracted via F2FS"
   else
     echo "  EROFS/F2FS unavailable - trying debugfs..."
-    DEBUGFS_TARGETS="$TARGETS"
+    [ "$WANT_FRAMEWORK_JARS" = "true" ] && DEBUGFS_TARGETS="$DEBUGFS_TARGETS framework"
     [ "$WANT_WALLPAPER_RES" = "true" ] && DEBUGFS_TARGETS="$DEBUGFS_TARGETS priv-app/wallpaper-res"
 
     for TARGET in $DEBUGFS_TARGETS; do
@@ -275,6 +283,40 @@ else
       fi
     done
     $APK_FOUND || echo "  ⚠️ wallpaper-res.apk not found"
+  fi
+
+  if [ "$WANT_FRAMEWORK_JARS" = "true" ]; then
+    echo "  Extracting framework JARs..."
+    mkdir -p output/framework_jars
+
+    FRAMEWORK_DIRS="
+      system_extracted/framework
+      system_extracted/system/framework
+      system_extracted/system_a/framework
+      system_extracted/system/system/framework
+      system_extracted/system_a/system/framework
+    "
+
+    JAR_COUNT=0
+
+    for DIR in $FRAMEWORK_DIRS; do
+      [ -d "$DIR" ] || continue
+
+      for JAR in "$DIR"/*.jar; do
+        [ -f "$JAR" ] || continue
+
+        cp "$JAR" "output/framework_jars/"
+        echo "    ✓ $(basename "$JAR")"
+        JAR_COUNT=$((JAR_COUNT + 1))
+      done
+    done
+
+    if [ "$JAR_COUNT" -eq 0 ]; then
+      echo "  ⚠️ No framework JARs found"
+      rm -rf output/framework_jars
+    else
+      echo "  ✅ Extracted $JAR_COUNT framework JARs"
+    fi
   fi
 
   for TARGET in $TARGETS; do
