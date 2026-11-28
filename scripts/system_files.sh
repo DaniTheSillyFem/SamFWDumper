@@ -211,8 +211,12 @@ else
 
   if tools/erofs-utils/extract.erofs -i "$SYSTEM_IMG" -x -o system_extracted/ >/dev/null 2>&1; then
     echo "  ✅ Extracted via erofs"
+  elif f2fs-extractor info "$SYSTEM_IMG" >/dev/null 2>&1; then
+    echo "  Detected F2FS - extracting..."
+    f2fs-extractor extract "$SYSTEM_IMG" system_extracted/
+    echo "  ✅ Extracted via F2FS"
   else
-    echo "  erofs failed - trying debugfs..."
+    echo "  EROFS/F2FS unavailable - trying debugfs..."
     DEBUGFS_TARGETS="$TARGETS"
     [ "$WANT_WALLPAPER_RES" = "true" ] && DEBUGFS_TARGETS="$DEBUGFS_TARGETS priv-app/wallpaper-res"
 
