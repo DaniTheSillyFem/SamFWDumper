@@ -186,22 +186,17 @@ if [ "$WANT_FRAMEWORK_RRO" = "true" ]; then
       done
     fi
 
-    for BASE in \
-      "product_extracted/product_a/product/overlay" \
-      "product_extracted/product_a/overlay" \
-      "product_extracted/product_b/product/overlay" \
-      "product_extracted/product_b/overlay" \
-      "product_extracted/product/overlay" \
-      "product_extracted/overlay" \
-      "product_extracted/system/product/overlay"; do
-      APK_SRC=$(find "$BASE" -name "framework-res__*__auto_generated_rro_product.apk" 2>/dev/null | head -n 1)
-      if [ -n "$APK_SRC" ]; then
-        cp "$APK_SRC" "output/$(basename "$APK_SRC")"
-        echo "    ✓ $(basename "$APK_SRC")"
-        RRO_FOUND=true
-        break
-      fi
-    done
+    APK_SRC=$(find product_extracted \
+      -type f \
+      -name 'framework-res*__auto_generated_rro_product.apk' \
+      -print -quit 2>/dev/null)
+
+    if [ -n "$APK_SRC" ]; then
+      cp "$APK_SRC" "output/$(basename "$APK_SRC")"
+      echo "    ✓ $(basename "$APK_SRC")"
+      RRO_FOUND=true
+    fi
+
     $RRO_FOUND || echo "  ⚠️ framework-res RRO APK not found"
     rm -rf product_extracted
   fi
