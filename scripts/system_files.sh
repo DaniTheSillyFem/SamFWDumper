@@ -167,7 +167,16 @@ if [ "$WANT_FRAMEWORK_RRO" = "true" ]; then
     mkdir -p product_extracted
     RRO_FOUND=false
 
-    tools/erofs-utils/extract.erofs -i "$PRODUCT_IMG" -x -o product_extracted/ >/dev/null 2>&1 || {
+    if tools/erofs-utils/extract.erofs -i "$PRODUCT_IMG" -x -o product_extracted/ >/dev/null 2>&1; then
+      echo "  ✅ Extracted product via EROFS"
+
+    elif f2fs-extractor info "$PRODUCT_IMG" >/dev/null 2>&1; then
+      echo "  Detected F2FS - extracting product..."
+      f2fs-extractor extract "$PRODUCT_IMG" product_extracted/
+      echo "  ✅ Extracted product via F2FS"
+
+    else
+      echo "  EROFS/F2FS failed - trying debugfs..."
       for SRC_PATH in "overlay" "product/overlay"; do
         if debugfs -R "ls $SRC_PATH" "$PRODUCT_IMG" 2>/dev/null | grep -q .; then
           mkdir -p "product_extracted/overlay"
@@ -175,7 +184,7 @@ if [ "$WANT_FRAMEWORK_RRO" = "true" ]; then
           break
         fi
       done
-    }
+    fi
 
     for BASE in \
       "product_extracted/product_a/product/overlay" \
