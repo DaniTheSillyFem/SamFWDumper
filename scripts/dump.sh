@@ -36,8 +36,16 @@ echo "Partitions to extract: $SELECTED_PARTITIONS"
 chmod +x tools/android-tools/* tools/erofs-utils/* 2>/dev/null || true
 
 SUPER_PARTS="system system_ext product vendor vendor_dlkm system_dlkm odm odm_dlkm"
+
 NEED_SUPER=false
+EXTRACT_SUPER=false
+
 for PART in $SELECTED_PARTITIONS; do
+  if [ "$PART" = "super" ]; then
+    EXTRACT_SUPER=true
+    continue
+  fi
+
   for SP in $SUPER_PARTS; do
     if [ "$PART" = "$SP" ]; then
       NEED_SUPER=true
@@ -76,7 +84,9 @@ EXTRACT_ARGS=()
 for PART in $SELECTED_PARTITIONS; do
   EXTRACT_ARGS+=("*${PART}.img*" "*${PART}_a.img*" "*${PART}_b.img*")
 done
-$NEED_SUPER && EXTRACT_ARGS+=("*super.img*")
+if $NEED_SUPER || $EXTRACT_SUPER; then
+  EXTRACT_ARGS+=("*super.img*")
+fi
 
 tar --no-anchored --wildcards -xf "$AP_FILE" "${EXTRACT_ARGS[@]}" 2>/dev/null || tar -xf "$AP_FILE" >/dev/null 2>&1
 rm -f "$AP_FILE"
@@ -87,6 +97,7 @@ mkdir -p processed
 
 echo "  Processing individual partitions..."
 for PART in $SELECTED_PARTITIONS; do
+  [ "$PART" = "super" ] && continue
   [ -f "processed/${PART}.img.xz" ] && continue
   [ -f "processed/${PART}_a.img.xz" ] && continue
   [ -f "processed/${PART}_b.img.xz" ] && continue
@@ -110,57 +121,92 @@ for PART in $SELECTED_PARTITIONS; do
 done
 
 SUPER_FILE=$(find . -maxdepth 1 -name "super.img*" | head -n 1)
-if $NEED_SUPER && [ -n "$SUPER_FILE" ] && [ -f "$SUPER_FILE" ]; then
-  echo ""; echo "  Extracting super.img..."
-  
+
+if { $NEED_SUPER || $EXTRACT_SUPER; } && [ -n "$SUPER_FILE" ] && [ -f "$SUPER_FILE" ]; then
+  echo ""
+  echo "  Processing super.img..."
+
+  # Decompress LZ4 if necessary
   if [[ "$SUPER_FILE" == *.lz4 ]]; then
     echo "    Decompressing LZ4..."
-    lz4 -d "$SUPER_FILE" "super.img" 2>/dev/null || { echo "    ❌ LZ4 failed"; exit 1; }
+    lz4 -d "$SUPER_FILE" "super.img" 2>/dev/null || {
+      echo "    ❌ LZ4 failed"
+      exit 1
+    }
     SUPER_FILE="super.img"
   fi
-  
-  if file "$SUPER_FILE" 2>/dev/null | grep -q "sparse"; then
-    echo "    Converting sparse image..."
-    if command -v simg2img &>/dev/null; then
-      simg2img "$SUPER_FILE" "super.raw.img" 2>/dev/null
-    elif [ -f "tools/android-tools/simg2img" ]; then
-      tools/android-tools/simg2img "$SUPER_FILE" "super.raw.img" 2>/dev/null
+
+  # Export the original super image if explicitly selected
+  if $EXTRACT_SUPER; then
+    echo "    Exporting original super.img..."
+
+    cp "$SUPER_FILE" "processed/super.img"
+
+    if xz $XZ_FLAGS -T0 "processed/super.img" 2>/dev/null; then
+      echo "      ✓ super.img.xz"
     else
-      echo "    ⚠️ simg2img not found"
+      echo "      ⚠️ Compression failed, keeping uncompressed image"
+    fi
+  fi
+
+  # Only unpack dynamic partitions when actually requested
+  if $NEED_SUPER; then
+
+    if file "$SUPER_FILE" 2>/dev/null | grep -q "sparse"; then
+      echo "    Converting sparse image..."
+
+      if command -v simg2img &>/dev/null; then
+        simg2img "$SUPER_FILE" "super.raw.img" 2>/dev/null
+      elif [ -f "tools/android-tools/simg2img" ]; then
+        tools/android-tools/simg2img "$SUPER_FILE" "super.raw.img" 2>/dev/null
+      else
+        echo "    ⚠️ simg2img not found"
+        exit 1
+      fi
+
+      [ -f "super.raw.img" ] && SUPER_FILE="super.raw.img"
+    fi
+
+    echo "    Extracting dynamic partitions..."
+    mkdir -p super_dump
+
+    if [ -f "tools/android-tools/lpunpack" ]; then
+      tools/android-tools/lpunpack "$SUPER_FILE" super_dump 2>/dev/null || {
+        echo "      ❌ lpunpack failed"
+        exit 1
+      }
+    else
+      echo "      ❌ lpunpack not found"
       exit 1
     fi
-    [ -f "super.raw.img" ] && SUPER_FILE="super.raw.img"
-  fi
-  
-  echo "    Extracting dynamic partitions..."
-  mkdir -p super_dump
-  
-  if [ -f "tools/android-tools/lpunpack" ]; then
-    tools/android-tools/lpunpack "$SUPER_FILE" super_dump 2>/dev/null || { echo "      ❌ lpunpack failed"; exit 1; }
-  else
-    echo "      ❌ lpunpack not found"
-    exit 1
-  fi
-  
-  echo "    Compressing ONLY selected partitions..."
-  for PART in $SELECTED_PARTITIONS; do
-    for SUFFIX in "_a" "" "_b"; do
-      IMG_FILE="super_dump/${PART}${SUFFIX}.img"
-      if [ -f "$IMG_FILE" ]; then
-        BASENAME="${PART}${SUFFIX}.img"
-        echo "      ✓ $BASENAME"
-        if xz $XZ_FLAGS -T0 "$IMG_FILE" 2>/dev/null; then
-          mv "${IMG_FILE}.xz" "processed/${BASENAME}.xz"
-        else
-          cp "$IMG_FILE" "processed/${BASENAME}"
+
+    echo "    Compressing ONLY selected partitions..."
+
+    for PART in $SELECTED_PARTITIONS; do
+      [ "$PART" = "super" ] && continue
+
+      for SUFFIX in "_a" "" "_b"; do
+        IMG_FILE="super_dump/${PART}${SUFFIX}.img"
+
+        if [ -f "$IMG_FILE" ]; then
+          BASENAME="${PART}${SUFFIX}.img"
+          echo "      ✓ $BASENAME"
+
+          if xz $XZ_FLAGS -T0 "$IMG_FILE" 2>/dev/null; then
+            mv "${IMG_FILE}.xz" "processed/${BASENAME}.xz"
+          else
+            cp "$IMG_FILE" "processed/${BASENAME}"
+          fi
+
+          break
         fi
-        break
-      fi
+      done
     done
-  done
-  
+  fi
+
   rm -rf super_dump super.img super.raw.img
-elif $NEED_SUPER; then
+
+elif $NEED_SUPER || $EXTRACT_SUPER; then
   echo "  ⚠️ super.img not found"
 fi
 
