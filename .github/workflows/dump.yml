@@ -30,9 +30,10 @@ on:
       upload_destination:
         description: 'Upload destination'
         required: true
-        default: 'gofile'
+        default: 'huggingface'
         type: choice
         options:
+        - 'huggingface'
         - 'gofile'
         - 'github releases'
       extract_system:
@@ -120,6 +121,12 @@ jobs:
             curl \
             binutils \
             android-sdk-libsparse-utils
+
+      - name: Install Hugging Face CLI
+        if: ${{ github.event.inputs.upload_destination == 'huggingface' }}
+        run: |
+          python3 -m pip install --user --upgrade huggingface_hub
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Make tools executable
         run: chmod +x tools/android-tools/* tools/erofs-utils/* upload_gofile.sh scripts/dump.sh
@@ -247,4 +254,47 @@ jobs:
             "${ASSETS[@]}"
 
           rm -f "$NOTES_FILE"
-          
+
+      - name: Upload to Hugging Face
+        if: ${{ github.event.inputs.upload_destination == 'huggingface' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          HF_REPO="EllaTheGirl/BROM-base-images"
+
+          if [ ! -d "processed" ] || [ -z "$(ls -A processed)" ]; then
+            echo "❌ No files to upload"
+            exit 1
+          fi
+
+          NOTES_FILE=$(mktemp)
+          LINKS_FILE="links.txt"
+          > "$LINKS_FILE"
+
+          for FILE in processed/*; do
+            [ -f "$FILE" ] || continue
+
+            BASENAME=$(basename "$FILE")
+
+            echo "Uploading $BASENAME to Hugging Face..."
+
+            hf upload "$HF_REPO" "$FILE" "$BASENAME" \
+              --repo-type dataset
+
+            HF_URL="https://huggingface.co/datasets/${HF_REPO}/resolve/main/${BASENAME}"
+
+            echo "${BASENAME}: ${HF_URL}" >> "$NOTES_FILE"
+            echo "$HF_URL" >> "$LINKS_FILE"
+
+            echo "✅ Uploaded: $BASENAME"
+          done
+
+          gh release create "${{ steps.fwinfo.outputs.release_tag }}" \
+            --title "${{ steps.fwinfo.outputs.ap_code }} | ${{ steps.fwinfo.outputs.csc_code }}" \
+            --notes-file "$NOTES_FILE" \
+            "$LINKS_FILE"
+
+          rm -f "$NOTES_FILE"
+
+          echo "✅ Hugging Face upload completed!"
