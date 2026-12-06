@@ -49,7 +49,7 @@ for PART in $SELECTED_PARTITIONS; do
   for SP in $SUPER_PARTS; do
     if [ "$PART" = "$SP" ]; then
       NEED_SUPER=true
-      break 2
+      break
     fi
   done
 done
